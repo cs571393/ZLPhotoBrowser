@@ -163,6 +163,8 @@ class ZLPhotoPreviewController: UIViewController {
     
     private var isFirstAppear = true
     
+    private var hasSetInitialOffset = false
+    
     private var hideNavView = false
     
     private var popInteractiveTransition: ZLPhotoPreviewPopInteractiveTransition?
@@ -223,6 +225,12 @@ class ZLPhotoPreviewController: UIViewController {
         guard isFirstAppear else { return }
         isFirstAppear = false
         
+        // 首次出现兜底保障：若未定位到目标 index 则强制校正
+        let targetX = (view.zl.width + ZLPhotoPreviewController.colItemSpacing) * CGFloat(currentIndex)
+        if currentIndex > 0 && abs(collectionView.contentOffset.x - targetX) > 1 {
+            collectionView.setContentOffset(CGPoint(x: targetX, y: 0), animated: false)
+        }
+        
         reloadCurrentCell()
     }
     
@@ -258,8 +266,21 @@ class ZLPhotoPreviewController: UIViewController {
         
         refreshBottomViewFrame()
         
-        let ori = UIApplication.shared.statusBarOrientation
-        if ori != orientation {
+        // 1. 首次布局完成且宽度有效时，直接滚动到当前目标 index（解耦旋转逻辑）
+        if !hasSetInitialOffset && view.zl.width > 0 {
+            hasSetInitialOffset = true
+            collectionView.setContentOffset(
+                CGPoint(
+                    x: (view.zl.width + ZLPhotoPreviewController.colItemSpacing) * CGFloat(currentIndex),
+                    y: 0
+                ),
+                animated: false
+            )
+        }
+        
+        // 2. 屏幕真实发生旋转时，适配横竖屏位置
+        let ori = getInterfaceOrientation()
+        if ori != orientation && ori != .unknown {
             orientation = ori
 
             collectionView.setContentOffset(
@@ -270,6 +291,20 @@ class ZLPhotoPreviewController: UIViewController {
                 animated: false
             )
         }
+    }
+    
+    private func getInterfaceOrientation() -> UIInterfaceOrientation {
+        if #available(iOS 13.0, *) {
+            if let orientation = view.window?.windowScene?.interfaceOrientation {
+                return orientation
+            }
+            if let orientation = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first?.interfaceOrientation {
+                return orientation
+            }
+        }
+        return UIApplication.shared.statusBarOrientation
     }
     
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
