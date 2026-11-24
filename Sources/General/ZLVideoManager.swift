@@ -102,20 +102,44 @@ public class ZLVideoManager: NSObject {
             return
         }
         
+        let outputFileType = ZLPhotoConfiguration.default().cameraConfiguration.videoExportType.avFileType
         let outputURL = URL(fileURLWithPath: ZLVideoManager.getVideoExportFilePath())
         exportSession.outputURL = outputURL
         exportSession.shouldOptimizeForNetworkUse = true
-        exportSession.outputFileType = ZLPhotoConfiguration.default().cameraConfiguration.videoExportType.avFileType
+        exportSession.outputFileType = outputFileType
         exportSession.videoComposition = videoComposition
-        exportSession.exportAsynchronously(completionHandler: {
-            let suc = exportSession.status == .completed
-            if exportSession.status == .failed {
-                zl_debugPrint("ZLPhotoBrowser: video merge failed:  \(exportSession.error?.localizedDescription ?? "")")
+        
+        if #available(iOS 18, *) {
+            nonisolated(unsafe) let session = exportSession
+            nonisolated(unsafe) let completion = completion
+            Task {
+                do {
+                    try await session.export(to: outputURL, as: outputFileType)
+                    
+                    ZLMainAsync {
+                        let suc = session.status == .completed
+                        if session.status == .failed {
+                            zl_debugPrint("ZLPhotoBrowser: video export failed: \(session.error?.localizedDescription ?? "")")
+                        }
+                        completion(suc ? outputURL : nil, session.error)
+                    }
+                } catch {
+                    completion(nil, error)
+                }
             }
-            ZLMainAsync {
-                completion(suc ? outputURL : nil, exportSession.error)
+        } else {
+            let completionHandler: () -> Void = { [weak exportSession] in
+                ZLMainAsync {
+                    let suc = exportSession?.status == .completed
+                    if exportSession?.status == .failed {
+                        zl_debugPrint("ZLPhotoBrowser: video merge failed:  \(exportSession?.error?.localizedDescription ?? "")")
+                    }
+                    completion(suc ? outputURL : nil, exportSession?.error)
+                }
             }
-        })
+            
+            exportSession.exportAsynchronously(completionHandler: completionHandler)
+        }
     }
     
     private static func getNaturalSize(videoTrack: AVAssetTrack) -> CGSize {
@@ -177,33 +201,62 @@ public extension ZLVideoManager {
         }
         
         _ = ZLPhotoManager.fetchAVAsset(forVideo: asset) { avAsset, _ in
-            if let set = avAsset {
-                self.exportVideo(for: set, exportType: exportType, presetName: presetName, complete: complete)
+            if let avAsset {
+                self.exportVideo(for: avAsset, exportType: exportType, presetName: presetName, complete: complete)
             } else {
                 complete(nil, NSError.videoExportError)
             }
         }
     }
     
-    @objc class func exportVideo(for asset: AVAsset, range: CMTimeRange = CMTimeRange(start: .zero, duration: .positiveInfinity), exportType: ZLVideoManager.ExportType = .mov, presetName: String = AVAssetExportPresetMediumQuality, complete: @escaping ((URL?, Error?) -> Void)) {
+    @objc class func exportVideo(
+        for asset: AVAsset,
+        range: CMTimeRange = CMTimeRange(start: .zero, duration: .positiveInfinity),
+        exportType: ZLVideoManager.ExportType = .mov,
+        presetName: String = AVAssetExportPresetMediumQuality,
+        complete: @escaping ((URL?, Error?) -> Void)
+    ) {
         let outputURL = URL(fileURLWithPath: getVideoExportFilePath(format: exportType.format))
         guard let exportSession = AVAssetExportSession(asset: asset, presetName: presetName) else {
             complete(nil, NSError.videoExportError)
             return
         }
+        let outputFileType = exportType.avFileType
         exportSession.outputURL = outputURL
-        exportSession.outputFileType = exportType.avFileType
+        exportSession.outputFileType = outputFileType
         exportSession.timeRange = range
         
-        exportSession.exportAsynchronously(completionHandler: {
-            let suc = exportSession.status == .completed
-            if exportSession.status == .failed {
-                zl_debugPrint("ZLPhotoBrowser: video export failed: \(exportSession.error?.localizedDescription ?? "")")
+        if #available(iOS 18, *) {
+            nonisolated(unsafe) let session = exportSession
+            nonisolated(unsafe) let complete = complete
+            Task {
+                do {
+                    try await session.export(to: outputURL, as: outputFileType)
+                    
+                    ZLMainAsync {
+                        let suc = session.status == .completed
+                        if session.status == .failed {
+                            zl_debugPrint("ZLPhotoBrowser: video export failed: \(session.error?.localizedDescription ?? "")")
+                        }
+                        complete(suc ? outputURL : nil, session.error)
+                    }
+                } catch {
+                    complete(nil, error)
+                }
             }
-            ZLMainAsync {
-                complete(suc ? outputURL : nil, exportSession.error)
+        } else {
+            let completionHandler: () -> Void = { [weak exportSession] in
+                ZLMainAsync {
+                    let suc = exportSession?.status == .completed
+                    if exportSession?.status == .failed {
+                        zl_debugPrint("ZLPhotoBrowser: video export failed: \(exportSession?.error?.localizedDescription ?? "")")
+                    }
+                    complete(suc ? outputURL : nil, exportSession?.error)
+                }
             }
-        })
+            
+            exportSession.exportAsynchronously(completionHandler: completionHandler)
+        }
     }
 }
 
