@@ -1030,11 +1030,33 @@ class ZLThumbnailViewController: UIViewController {
         }
         
         let insertIndexPath = IndexPath(row: insertIndex, section: 0)
+        
+        // 【Konvy修改】视图未加载或已移出视图层级时，无需再做动画更新，避免触发批量更新校验失败闪退
+        if viewIfLoaded?.window == nil {
+            resetBottomToolBtnStatus()
+            return
+        }
+        
+        // 【Konvy修改】数据源与 collectionView 当前 item 数不一致时（如相册变更回调已触发 reloadData 等），
+        // 不能再走 performBatchUpdates，直接 reloadData 兜底（相机 cell 占 offset 个位置）
+        let isDataSourceConsistent = collectionView.numberOfSections > 0
+            && collectionView.numberOfItems(inSection: 0) == arrDataSources.count + offset - 1
+        guard isDataSourceConsistent else {
+            collectionView.reloadData()
+            resetBottomToolBtnStatus()
+            return
+        }
+        
         collectionView.performBatchUpdates {
             self.collectionView.insertItems(at: [insertIndexPath])
         } completion: { _ in
+            // 【Konvy修改】动画期间数据源可能已被其它路径修改，先校验再滚动
+            guard insertIndexPath.item < self.arrDataSources.count + self.offset else { return }
             self.collectionView.scrollToItem(at: insertIndexPath, at: .centeredVertically, animated: true)
-            self.collectionView.reloadItems(at: self.collectionView.indexPathsForVisibleItems)
+            // 【Konvy修改】原实现在动画 completion 内 reloadItems(indexPathsForVisibleItems)，
+            // 动画期间数据源一旦变化就会触发 UICollectionView Invalid batch updates 闪退；
+            // 改为直接刷新可见 cell 的序号/遮罩，不再发起批量更新
+            self.refreshCellIndexAndMaskView()
         }
         
         resetBottomToolBtnStatus()
@@ -1419,6 +1441,10 @@ extension ZLThumbnailViewController: UICollectionViewDataSource, UICollectionVie
             var row = indexPath.row
             if !uiConfig.sortAscending {
                 row -= self.offset
+            }
+            // 【Konvy修改】可见 cell 与数据源错位时跳过，避免数组越界
+            guard row >= 0, row < self.arrDataSources.count else {
+                return
             }
             let m = self.arrDataSources[row]
             

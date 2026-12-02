@@ -879,11 +879,34 @@ public class ZLPhotoPreviewSheet: UIView {
         }
         
         let insertIndexPath = IndexPath(row: 0, section: 0)
+        
+        // 【Konvy修改】sheet 已隐藏或已移出视图层级时，无需再做动画更新（下次 show 会 loadPhotos 重新加载），
+        // 避免在不可见状态下触发批量更新导致 UICollectionView 一致性校验失败闪退
+        if isHidden || window == nil {
+            changeCancelBtnTitle()
+            return
+        }
+        
+        // 【Konvy修改】数据源与 collectionView 当前 item 数不一致时（如相册变更回调已触发 reloadData、数据源被清空等），
+        // 不能再走 performBatchUpdates，直接 reloadData 兜底
+        let isDataSourceConsistent = collectionView.numberOfSections > 0
+            && collectionView.numberOfItems(inSection: 0) == arrDataSources.count - 1
+        guard isDataSourceConsistent else {
+            collectionView.reloadData()
+            changeCancelBtnTitle()
+            return
+        }
+        
         collectionView.performBatchUpdates {
             self.collectionView.insertItems(at: [insertIndexPath])
         } completion: { _ in
+            // 【Konvy修改】动画期间数据源可能已被其它路径修改，先校验再滚动
+            guard insertIndexPath.item < self.arrDataSources.count else { return }
             self.collectionView.scrollToItem(at: insertIndexPath, at: .centeredHorizontally, animated: true)
-            self.collectionView.reloadItems(at: self.collectionView.indexPathsForVisibleItems)
+            // 【Konvy修改】原实现在动画 completion 内 reloadItems(indexPathsForVisibleItems)，
+            // 动画期间数据源一旦变化就会触发 UICollectionView Invalid batch updates 闪退；
+            // 改为直接刷新可见 cell 的序号/遮罩，不再发起批量更新
+            self.refreshCellIndex()
         }
         
         changeCancelBtnTitle()
@@ -1079,6 +1102,10 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
         let visibleIndexPaths = collectionView.indexPathsForVisibleItems
         
         visibleIndexPaths.forEach { indexPath in
+            // 【Konvy修改】可见 cell 与数据源错位时跳过，避免数组越界
+            guard indexPath.row < arrDataSources.count else {
+                return
+            }
             guard let cell = collectionView.cellForItem(at: indexPath) as? ZLThumbnailPhotoCell else {
                 return
             }
